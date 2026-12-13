@@ -1,0 +1,20 @@
+# Swift and Xcode build products
+/build/
+/.build/
+/DerivedData/
+*.app/
+*.dSYM/
+*.xcresult/
+
+# Xcode user settings
+xcuserdata/
+*.xcuserstate
+
+# Nix build links and direnv cache
+/result
+/result-*
+/.direnv/
+
+# macOS metadata
+.DS_Store
+._*

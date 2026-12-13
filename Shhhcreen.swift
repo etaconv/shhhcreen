@@ -1,6 +1,7 @@
+import IOKit
 import SwiftUI
 
-struct Display: Codable, Identifiable {
+struct Display: Codable, Identifiable, Equatable {
     let id: CGDirectDisplayID
     let uuid: String?
     let name: String
@@ -23,13 +24,18 @@ struct DisplayError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-func mergeDisplays(online: [Display], remembered: [Display], ports: [UInt32: String]) -> [Display] {
+func mergeDisplays(online: [Display], remembered: [Display], ports: [UInt32: String],
+                   isEmptyPort: (UInt32) -> Bool) -> [Display] {
     var result = online
     for saved in remembered {
         if let uuid = saved.uuid, online.contains(where: { $0.uuid == uuid }) { continue }
         let match = ports.first { !$0.value.isEmpty && $0.value == saved.uuid }?.key
         let id = match ?? saved.id
-        guard ports[id] != nil, !result.contains(where: { $0.id == id }) else { continue }
+        guard let portUUID = ports[id], !result.contains(where: { $0.id == id }) else { continue }
+        if !saved.builtIn {
+            if let uuid = saved.uuid, !portUUID.isEmpty && uuid != portUUID { continue }
+            if isEmptyPort(id) { continue }
+        }
         result.append(Display(id: id, uuid: saved.uuid, name: saved.name, builtIn: saved.builtIn,
                               online: false, active: false))
     }
@@ -52,6 +58,19 @@ final class DisplayHardware {
         list = sky.flatMap { dlsym($0, "SLSGetDisplayList") }.map { unsafeBitCast($0, to: List.self) }
         configure = sky.flatMap { dlsym($0, "SLSConfigureDisplayEnabled") }.map { unsafeBitCast($0, to: Configure.self) }
         info = core.flatMap { dlsym($0, "CoreDisplay_DisplayCreateInfoDictionary") }.map { unsafeBitCast($0, to: Info.self) }
+    }
+
+    // SkyLight retains IDs for empty ports. A software-disabled display still
+    // has DisplayAttributes on its framebuffer, even when its UUID disappears.
+    private func isEmptyPort(_ id: UInt32) -> Bool {
+        guard let attributes = info?(id)?.takeRetainedValue() as? [String: Any],
+              let path = attributes["IODisplayLocation"] as? String else { return false }
+        let entry = IORegistryEntryFromPath(kIOMainPortDefault, path)
+        guard entry != 0 else { return false }
+        defer { IOObjectRelease(entry) }
+        // If this driver doesn't expose the expected registry layout, keep the reconnect option.
+        guard IOObjectConformsTo(entry, "IOMobileFramebufferShim") != 0 else { return false }
+        return IORegistryEntryCreateCFProperty(entry, "DisplayAttributes" as CFString, nil, 0)?.takeRetainedValue() == nil
     }
 
     func read(remembered: [Display]) throws -> [Display] {
@@ -77,7 +96,7 @@ final class DisplayHardware {
                                   active: CGDisplayIsActive(id) != 0 && CGDisplayIsAsleep(id) == 0 && screen != nil,
                                   mirrored: CGDisplayIsInMirrorSet(id) != 0, main: CGDisplayIsMain(id) != 0))
         }
-        return mergeDisplays(online: online, remembered: remembered, ports: ports)
+        return mergeDisplays(online: online, remembered: remembered, ports: ports, isEmptyPort: isEmptyPort)
     }
 
     func set(_ target: Display, enabled: Bool, remembered: [Display]) throws {
@@ -122,13 +141,15 @@ final class DisplayModel: ObservableObject {
         UserDefaults.standard.set(try? JSONEncoder().encode(devices), forKey: key)
     }
 
-    func refresh() {
+    func refresh(onlyIfChanged: Bool = false) {
         guard busy == nil else { return }
         do {
-            screens = try hardware.read(remembered: remembered)
+            let current = try hardware.read(remembered: remembered)
+            if onlyIfChanged && current == screens { return }
+            screens = current
             message = nil
             let off = screens.filter { !$0.online }
-            if !remembered.isEmpty { save(off) }
+            if off != remembered && screens.contains(where: \.active) { save(off) }
             if screens.contains(where: \.online) { attemptedRecovery = false }
             if !attemptedRecovery, !screens.contains(where: \.online), let laptop = off.first(where: \.builtIn) {
                 recovery?.cancel()
@@ -213,6 +234,17 @@ struct DisplayPanel: View {
         }
         .font(.callout).padding(16).frame(width: 322)
         .onAppear { model.refresh() }
+        // Unplugging an already-disabled monitor may not trigger a screen change notification.
+        .task(id: hasOfflineMonitor) {
+            while hasOfflineMonitor {
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                model.refresh(onlyIfChanged: true)
+            }
+        }
+    }
+
+    private var hasOfflineMonitor: Bool {
+        model.screens.contains { !$0.online && !$0.builtIn }
     }
 
     private func row(_ screen: Display) -> some View {
@@ -297,11 +329,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mirror.mirrored = true
         precondition(!mirror.mayTurnOff(in: [laptop, mirror]))
         let ports: [UInt32: String] = [1: "A", 2: "", 3: "B", 4: ""]
-        let off = mergeDisplays(online: [laptop], remembered: [monitor], ports: ports)
+        let off = mergeDisplays(online: [laptop], remembered: [monitor], ports: ports) { _ in false }
         precondition(off.count == 2 && off[1].id == 3 && !off[1].online)
         precondition(!laptop.mayTurnOff(in: off))
-        precondition(mergeDisplays(online: online, remembered: [monitor], ports: ports).count == 2)
-        precondition(mergeDisplays(online: [laptop], remembered: [monitor], ports: [1: "A"]).count == 1)
+        precondition(mergeDisplays(online: online, remembered: [monitor], ports: ports) { _ in false } == online)
+        precondition(mergeDisplays(online: [laptop], remembered: [monitor], ports: [1: "A"]) { _ in false } == [laptop])
+        let other = Display(id: 4, uuid: "C", name: "Other", builtIn: false)
+        let remaining = mergeDisplays(online: [laptop], remembered: [monitor, other],
+                                      ports: [1: "A", 2: "", 4: ""]) { $0 == 2 }
+        precondition(remaining.map(\.id) == [1, 4] && !remaining[1].online)
+        precondition(mergeDisplays(online: [laptop], remembered: [monitor], ports: [2: "D"]) { _ in false } == [laptop])
         print("Display safety and reconnection tests passed.")
     } else {
         let app = NSApplication.shared
