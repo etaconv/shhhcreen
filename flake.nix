@@ -18,7 +18,7 @@
           root = ./.;
           fileset = lib.fileset.unions [
             ./Shhhcreen.swift
-            ./Icon.swift
+            ./Assets/Shhhcreen.icns
             ./Info.plist
             ./build.sh
           ];

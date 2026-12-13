@@ -2,10 +2,9 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 app=build/Shhhcreen.app
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" build/Shhhcreen.iconset
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 swiftc -O -target arm64-apple-macos13.0 Shhhcreen.swift -o "$app/Contents/MacOS/Shhhcreen"
-swift Icon.swift
-iconutil -c icns build/Shhhcreen.iconset -o "$app/Contents/Resources/Shhhcreen.icns"
+cp Assets/Shhhcreen.icns "$app/Contents/Resources/"
 cp Info.plist "$app/Contents/"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
