@@ -200,7 +200,7 @@ struct DisplayPanel: View {
                 Text("Connect another display to switch screens.").foregroundStyle(.secondary)
             }
             HStack {
-                Button("Display Settings…") {
+                Button("Display Settings") {
                     if let url = URL(string: "x-apple.systempreferences:com.apple.Displays-Settings.extension") {
                         NSWorkspace.shared.open(url)
                     }
@@ -208,7 +208,8 @@ struct DisplayPanel: View {
                 Spacer()
                 Button("Quit") { NSApp.terminate(nil) }.keyboardShortcut("q")
             }
-            .buttonStyle(.plain).foregroundStyle(.secondary)
+            .buttonStyle(.bordered)
+            .controlSize(.regular)
         }
         .font(.callout).padding(16).frame(width: 322)
         .onAppear { model.refresh() }
