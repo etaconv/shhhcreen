@@ -267,6 +267,8 @@ struct DisplayPanel: View {
             } else {
                 Toggle(title, isOn: Binding(get: { screen.online }, set: { model.toggle(screen, on: $0) }))
                     .labelsHidden().toggleStyle(.switch).disabled(!allowed || model.busy != nil)
+                    // A disabled switch that is on keeps the accent colour in the focused popover.
+                    .tint(allowed ? .accentColor : .gray)
                     .help(allowed ? "Turn \(title) \(screen.online ? "off" : "on")" : "One independent display must stay on.")
             }
         }.padding(11)
