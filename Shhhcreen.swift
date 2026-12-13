@@ -223,9 +223,10 @@ struct DisplayPanel: View {
         return HStack(spacing: 10) {
             Image(systemName: screen.builtIn ? "laptopcomputer" : "display")
                 .font(.system(size: 21)).frame(width: 31)
-                .foregroundStyle(screen.online ? Color.accentColor : Color.secondary)
+                .foregroundStyle(screen.online && allowed ? Color.accentColor : Color.secondary)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.body.weight(.medium)).lineLimit(2)
+                    .foregroundStyle(allowed ? Color.primary : Color.secondary)
                 Text(subtitle).font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
